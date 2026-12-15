@@ -10,16 +10,30 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from plotly.colors import sample_colorscale
+from plotly.subplots import make_subplots
 
 st.set_page_config(page_title="Retención de clientes de tarjeta", layout="wide")
+
+# Textos secundarios más oscuros: el gris claro por defecto casi no se ve en un proyector
+st.markdown(
+    """
+    <style>
+    [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] * {color:#3D4550 !important; opacity:1 !important;}
+    [data-testid="stMetricLabel"], [data-testid="stMetricLabel"] * {color:#3D4550 !important; opacity:1 !important;}
+    [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] * {color:#222831 !important;}
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {color:#3D4550;}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 # ------------------------------------------------------------------
 # 1. Paleta propia y estilo común de los gráficos
 # ------------------------------------------------------------------
 ACENTO = "#C2452D"   # rojo ladrillo: cancelación / lo que hay que mirar
 AZUL = "#1F4E79"     # azul: segundo color
-GRIS = "#A7AFB8"     # gris: contexto
-GRIS_CLARO = "#E8EBEE"
+GRIS = "#8A939E"     # gris: contexto
+GRIS_CLARO = "#CFD5DB"
 TEXTO = "#222831"
 
 MIN_GRUPO = 30       # con menos clientes un porcentaje es poco confiable
@@ -247,8 +261,8 @@ with tab_demo:
         "**Qué muestra:** primero, cuántos clientes de cada grupo cancelan; después, si conviene elegir a quién "
         "llamar por su perfil o por su uso de la tarjeta.\n\n"
         "**Cómo leerla:** en el primer gráfico la barra gris completa es el 100% de los clientes del grupo y la "
-        "roja es la parte que canceló. En el segundo, mientras más arriba esté una curva, mejor criterio para "
-        "elegir a quién llamar.")
+        "roja es la parte que canceló. En el segundo, cada gráfico parte de 100 clientes que van a cancelar y "
+        "muestra cuántos llamamos antes de que se vayan, según cómo elijamos a quién llamar.")
 
     variables = {
         "Rango de ingresos": ("Ingreso", list(INGRESOS.values())),
@@ -289,12 +303,12 @@ with tab_demo:
     # ---- Gráfico: barras superpuestas. Barra completa = 100% del grupo; roja = los que cancelaron ----
     with col_graf:
         st.markdown(
-            f"<span style='color:#6B7480;font-size:0.9rem'>"
+            f"<span style='color:#555E69;font-size:0.9rem'>"
             f"<span style='color:{GRIS}'>■</span> Todos los clientes del grupo (100%) &nbsp;&nbsp; "
             f"<span style='color:{ACENTO}'>■</span> Los que cancelaron</span>", unsafe_allow_html=True)
         if len(tp):
             nombres = [f"{getattr(f, columna)}  ({f.clientes:,})" for f in tp.itertuples()]
-            colores_c = [ACENTO if (alto_g is not None and g == alto_g[columna]) else "#E0A397"
+            colores_c = [ACENTO if (alto_g is not None and g == alto_g[columna]) else "#D9806C"
                          for g in tp[columna]]
             fig = go.Figure()
             fig.add_trace(go.Bar(
@@ -337,15 +351,15 @@ with tab_demo:
             st.markdown(f"La selección tiene {n_clientes:,} clientes y una cancelación de {tasa_f:.1f}%. "
                         "Amplíe los filtros para comparar grupos.")
 
-    # ---- Gráfico 2: ¿a quién llamar primero? Curva de captura de cancelaciones ----
+    # ---- Gráfico 2: ¿a quién llamar primero? Tres cascadas (cuántos de los que se van encontramos) ----
     st.markdown("---")
     st.markdown("### ¿A quiénes llamamos primero?")
     n_tot_c = int(df["Cancelo"].sum())
     if len(df) >= 200 and n_tot_c >= 20 and len(pocas) and len(muchas):
         azar = np.random.RandomState(0).rand(len(df)) * 1e-6      # desempate fijo
-        # Estrategia A: por perfil (ingreso y edad); llama primero a los grupos que más cancelan
+        # Por perfil: se llama primero a los grupos de ingreso y edad que más cancelan
         punt_dem = df.groupby(["Ingreso", "Rango_edad"], observed=True)["Cancelo"].transform("mean").values + azar
-        # Estrategia B: por uso; llama primero a quien menos transacciones hizo
+        # Por uso: se llama primero a quien menos transacciones hizo
         punt_uso = -df["Total_Trans_Ct"].values + azar * 1e3
 
         malla = np.linspace(0, 100, 201)
@@ -357,61 +371,70 @@ with tab_demo:
             return np.interp(malla, np.r_[0, x_], np.r_[0, acum])
 
         y_dem, y_uso = captura(punt_dem), captura(punt_uso)
-        p_ref = len(pocas) / len(df) * 100                           # % de clientes con menos de 50 transacciones
-        g_dem, g_uso = float(np.interp(p_ref, malla, y_dem)), float(np.interp(p_ref, malla, y_uso))
-        n_llamar = len(pocas)
-        c_uso = int(pocas["Cancelo"].sum())
 
-        st.markdown(md(f"##### Llamando al {p_ref:.0f}% de los clientes, elegidos por perfil alcanzamos al "
-                       f"{g_dem:.0f}% de los que se van; elegidos por uso de la tarjeta, al {g_uso:.0f}%"))
-        col_g2, col_t2 = st.columns([3, 2], gap="large")
-        with col_g2:
-            fig = go.Figure()
-            fig.add_trace(go.Scatter(x=malla, y=malla, mode="lines", hoverinfo="skip",
-                                     line=dict(color=GRIS, width=1.5, dash="dot")))
-            fig.add_trace(go.Scatter(x=malla, y=y_dem, mode="lines", line=dict(color="#6B7480", width=3),
-                                     hovertemplate="Clientes llamados: %{x:.0f}%<br>Cancelaciones alcanzadas: %{y:.0f}%"
-                                                   "<extra>Por ingreso y edad</extra>"))
-            fig.add_trace(go.Scatter(x=malla, y=y_uso, mode="lines", line=dict(color=ACENTO, width=4),
-                                     fill="tonexty", fillcolor="rgba(194,69,45,0.14)",
-                                     hovertemplate="Clientes llamados: %{x:.0f}%<br>Cancelaciones alcanzadas: %{y:.0f}%"
-                                                   "<extra>Por uso de la tarjeta</extra>"))
-            fig.add_shape(type="line", x0=p_ref, x1=p_ref, y0=0, y1=g_uso, line=dict(color=TEXTO, width=1, dash="dot"))
-            fig.add_trace(go.Scatter(x=[p_ref, p_ref], y=[g_dem, g_uso], mode="markers", hoverinfo="skip",
-                                     marker=dict(size=11, color=["#6B7480", ACENTO], line=dict(color="white", width=2))))
-            fig.add_annotation(x=p_ref, y=g_uso, ax=70, ay=38, text=f"<b>Por uso de la tarjeta: {g_uso:.0f}%</b>",
-                               showarrow=True, arrowcolor=ACENTO, arrowwidth=1.5, arrowhead=0,
-                               font=dict(color=ACENTO, size=14), xanchor="left")
-            fig.add_annotation(x=p_ref, y=g_dem, ax=60, ay=34, text=f"<b>Por ingreso y edad: {g_dem:.0f}%</b>",
-                               showarrow=True, arrowcolor="#6B7480", arrowwidth=1.5, arrowhead=0,
-                               font=dict(color="#6B7480", size=14), xanchor="left")
-            fig.add_annotation(x=82, y=74, text="Al azar", showarrow=False, font=dict(color=GRIS, size=13),
-                               textangle=-33)
-            estilo(fig, 420)
-            fig.update_xaxes(title="% de clientes llamados (de mayor a menor riesgo)", range=[0, 100],
-                             ticksuffix="%", dtick=20)
-            fig.update_yaxes(title="% de las cancelaciones que alcanzamos", range=[0, 100],
-                             ticksuffix="%", dtick=20)
-            mostrar(fig)
-            st.caption("Cada curva ordena a los clientes de mayor a menor riesgo según un criterio y suma cuántas "
-                       "cancelaciones quedan dentro de los llamados. Mientras más arriba, mejor criterio. "
-                       "Es una referencia calculada con los mismos datos.")
-        with col_t2:
-            st.markdown("**Qué vemos**")
-            st.markdown(md(
-                f"- **Dato:** {n_llamar:,} clientes hicieron menos de 50 transacciones en el año; "
-                f"{c_uso:,} de ellos cancelaron.\n"
-                f"- **Observación:** llamar a ese {p_ref:.0f}% alcanza al **{g_uso:.0f}%** de las cancelaciones. "
-                f"Con el mismo número de llamadas, elegir por ingreso y edad alcanza al **{g_dem:.0f}%**.\n"
-                f"- **Patrón:** el perfil rinde casi como llamar al azar ({p_ref:.0f}%); el uso de la tarjeta "
-                f"rinde {g_uso / max(g_dem, 1):.1f} veces más."))
+        st.markdown(
+            "Imagine que solo podemos llamar a una parte de los clientes para ofrecerles algo y que no cancelen. "
+            "**¿A quiénes conviene llamar primero?** Comparamos tres formas de elegir: al azar, por su perfil "
+            "(ingreso y edad) o por cómo usan la tarjeta. Cada gráfico parte de **100 clientes que se van** y "
+            "muestra a cuántos de ellos llamamos antes de que se vayan.")
+        llamar = st.slider("¿A cuántos de cada 100 clientes llamamos?", min_value=10, max_value=50, value=30,
+                           step=5, key="t1_llamar")
+        g_dem = float(np.interp(llamar, malla, y_dem))
+        g_uso = float(np.interp(llamar, malla, y_uso))
+        n_llamar = int(round(llamar / 100 * len(df)))
+        n_uso = int(round(g_uso / 100 * n_tot_c))
+        n_dem = int(round(g_dem / 100 * n_tot_c))
+
+        _cierre2 = "" if g_uso > g_dem else ": con estos filtros no hay ventaja"
+        st.markdown(md(f"##### Llamando a {llamar} de cada 100 clientes, mirando el uso de la tarjeta llegamos a "
+                       f"{g_uso:.0f} de cada 100 que se van; mirando su perfil, a {g_dem:.0f}{_cierre2}"))
+
+        paneles = [("Llamando al azar", float(llamar), GRIS, TEXTO),
+                   ("Mirando ingreso y edad", g_dem, GRIS, TEXTO),
+                   ("Mirando el uso de la tarjeta", g_uso, ACENTO, ACENTO)]
+        fig = make_subplots(rows=1, cols=3, shared_yaxes=True, horizontal_spacing=0.03,
+                            subplot_titles=[p[0] for p in paneles])
+        for i, (nom, val, col, col_txt) in enumerate(paneles, start=1):
+            fig.add_trace(go.Waterfall(
+                x=["Clientes que<br>van a cancelar", "Se van sin que<br>los llamemos", "Los llamamos<br>antes de irse"],
+                measure=["relative", "relative", "total"],
+                y=[100, -(100 - val), val],
+                text=["100", f"−{100 - val:.0f}", f"<b>{val:.0f}</b>"], textposition="outside",
+                textfont=dict(size=16, color=col_txt), cliponaxis=False,
+                increasing=dict(marker=dict(color=GRIS_CLARO)),
+                decreasing=dict(marker=dict(color="white", line=dict(color=GRIS, width=2.5))),
+                totals=dict(marker=dict(color=col)),
+                connector=dict(line=dict(color=GRIS, width=1, dash="dot")),
+                hoverinfo="text",
+                hovertext=["Son 100 clientes que van a cancelar",
+                           f"{100 - val:.0f} de esos 100 se van sin que los llamemos",
+                           f"{val:.0f} de esos 100 reciben nuestra llamada antes de irse"]), row=1, col=i)
+        estilo(fig, 400)
+        fig.update_layout(margin=dict(l=10, r=10, t=40, b=10))
+        fig.update_yaxes(visible=False, range=[0, 118])
+        fig.update_xaxes(tickfont=dict(size=12))
+        for k, a in enumerate(fig.layout.annotations):         # títulos de cada panel
+            a.font = dict(size=15, color=paneles[k][3])
+        mostrar(fig)
+        st.caption("Cada gráfico parte de 100 clientes que van a cancelar. **Se van sin que los llamemos:** no estaban "
+                   "entre los clientes elegidos. **Los llamamos antes de irse:** sí estaban entre los elegidos. **Por perfil:** se llama primero a los grupos "
+                   "de ingreso y edad que más cancelan. **Por uso:** se llama primero a quienes menos "
+                   "transacciones hicieron. **Al azar:** se llama sin criterio. Es una referencia calculada con "
+                   "los mismos datos.")
+
+        st.markdown("**Qué vemos**")
+        st.markdown(md(
+            f"- **Dato:** llamar a {llamar} de cada 100 clientes son unos {n_llamar:,} clientes.\n"
+            f"- **Observación:** elegidos por uso de la tarjeta, llegamos a {n_uso:,} de los {n_tot_c:,} "
+            f"que cancelan ({g_uso:.0f} de cada 100). Elegidos por ingreso y edad, a {n_dem:,} "
+            f"({g_dem:.0f} de cada 100).\n"
+            f"- **Patrón:** el perfil rinde {'casi como llamar al azar' if g_dem - llamar < 10 else 'algo mejor que llamar al azar'}"
+            f" ({llamar} de cada 100); el uso de la tarjeta rinde {g_uso / max(g_dem, 1):.1f} veces más que el perfil."))
         st.info(md(
-            f"**Insight:** la diferencia entre el grupo que más y el que menos cancela por perfil es de solo "
-            f"{brecha:.1f} puntos" if alto_g is not None else "**Insight:** el perfil del cliente separa poco"
-        ) + md(
-            f". Para la misma campaña de {n_llamar:,} llamadas, elegir por uso de la tarjeta se alcanza a "
-            f"{c_uso:,} de las cancelaciones registradas, frente a unas {int(g_dem / 100 * n_tot_c):,} si se elige "
-            "por ingreso y edad. **Recomendación: dirigir la campaña por uso, no por perfil.**"))
+            f"**Insight:** con {n_llamar:,} llamadas, elegir por uso de la tarjeta alcanza a unos {n_uso:,} clientes "
+            f"que cancelan; elegir por ingreso y edad, a unos {n_dem:,}. "
+            "**Recomendación: dirigir la campaña por uso, no por perfil.**"))
+
     else:
         st.info("Con estos filtros hay muy pocos clientes o cancelaciones para comparar estrategias de campaña. "
                 "Amplíe la selección en la barra lateral.")
@@ -566,7 +589,7 @@ with tab_comp:
             x1=UMBRAL_TRANS,
             y0=0,
             y1=UMBRAL_MONTO,
-            fillcolor="rgba(34, 40, 49, 0.07)",
+            fillcolor="rgba(34, 40, 49, 0.12)",
             line=dict(color="#555557", width=1.6, dash="dash"),
             opacity=1,
             layer="below"
@@ -587,8 +610,8 @@ with tab_comp:
                 "Activo",
                 "activos",
                 AZUL,
-                0.45,
-                0.16,
+                0.55,
+                0.30,
                 posicion_activo,
                 (UMBRAL_TRANS, UMBRAL_MONTO * 0.5),
                 z_act,
@@ -599,8 +622,8 @@ with tab_comp:
                 "Canceló",
                 "cancelados",
                 ACENTO,
-                0.70,
-                0.28,
+                0.80,
+                0.42,
                 posicion_cancelado,
                 ((x_ini + UMBRAL_TRANS) / 2, UMBRAL_MONTO),
                 z_can,
@@ -786,7 +809,7 @@ with tab_comp:
                 x=ina_ok["Months_Inactive_12_mon"], y=ina_y, mode="lines+markers+text",
                 line=dict(color=GRIS, width=3),
                 marker=dict(size=[16 if m == ina_mes else 10 for m in ina_ok["Months_Inactive_12_mon"]],
-                            color=[ACENTO if m == ina_mes else "#6B7480" for m in ina_ok["Months_Inactive_12_mon"]]),
+                            color=[ACENTO if m == ina_mes else "#555E69" for m in ina_ok["Months_Inactive_12_mon"]]),
                 text=[f"{v:.1f}%" for v in ina_y], textposition=ina_pos, textfont=dict(size=14),
                 customdata=ina_ok[["clientes", "cancelados"]],
                 hovertemplate="%{x} meses sin uso<br>Cancelación: %{y:.1f}%<br>Cancelaron %{customdata[1]:,} "
@@ -890,7 +913,7 @@ with tab_factores:
         fig = go.Figure()
         for fac, val, color in zip(brechas["factor"], brechas["brecha"], colores):
             fig.add_shape(type="line", x0=0, x1=val, y0=fac, y1=fac,
-                          line=dict(color=color, width=3))
+                          line=dict(color=color, width=3), opacity=1)
         fig.add_trace(go.Scatter(
             x=brechas["brecha"], y=brechas["factor"], mode="markers+text",
             marker=dict(color=colores, size=14),
@@ -1031,7 +1054,7 @@ with tab_propia:
             fig = go.Figure()
             for f in filas_p:
                 fig.add_shape(type="line", x0=f["vario"], x1=f["poco"], y0=f["nivel"], y1=f["nivel"],
-                              line=dict(color=GRIS, width=5), layer="below")
+                              line=dict(color=GRIS, width=5), opacity=1, layer="below")
                 fig.add_annotation(x=(f["poco"] + f["vario"]) / 2, y=f["nivel"], yshift=24, showarrow=False,
                                    text=f"<b>{f['vario'] - f['poco']:+.0f} puntos</b>".replace("-", "−"),
                                    font=dict(color=TEXTO, size=15))
@@ -1052,7 +1075,7 @@ with tab_propia:
             fig.add_annotation(xref="paper", yref="paper", x=0, y=-0.12, showarrow=False, xanchor="left",
                                text=f"<span style='color:{ACENTO}'>●</span> 1 a 2 productos &nbsp;&nbsp; "
                                     f"<span style='color:{AZUL}'>●</span> 3 o más productos",
-                               font=dict(size=14, color="#6B7480"))
+                               font=dict(size=14, color="#555E69"))
             estilo(fig, 90 * len(filas_p) + 120)
             fig.update_layout(margin=dict(l=10, r=20, t=10, b=55))
             fig.update_xaxes(visible=False, range=[-8, 112])
